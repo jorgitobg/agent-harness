@@ -40,10 +40,10 @@ class Budget:
     timeout_s: float = 120.0
 
     def __post_init__(self) -> None:
-        if self.max_steps < 1:
-            raise ValueError("max_steps must be >= 1")
-        if self.max_tokens < 1:
-            raise ValueError("max_tokens must be >= 1")
+        for name in ("max_steps", "max_tokens"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1")
         if not math.isfinite(self.max_cost_usd) or self.max_cost_usd < 0:
             raise ValueError("max_cost_usd must be finite and >= 0")
         if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
