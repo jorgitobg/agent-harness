@@ -293,3 +293,15 @@ def test_usage_rejects_negative_values_and_adds() -> None:
     )
     assert total.total_tokens == 10
     assert total.cost_usd == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize("field", ["max_steps", "max_tokens"])
+@pytest.mark.parametrize("bad", [1.5, 2.0, True, False, 0, -1, "3"])
+def test_budget_integer_limits_reject_non_int_values(field: str, bad: object) -> None:
+    with pytest.raises(ValueError, match=field):
+        Budget(**{field: bad})  # type: ignore[arg-type]
+
+
+def test_budget_integer_limits_accept_valid_ints() -> None:
+    budget = Budget(max_steps=1, max_tokens=7)
+    assert (budget.max_steps, budget.max_tokens) == (1, 7)
