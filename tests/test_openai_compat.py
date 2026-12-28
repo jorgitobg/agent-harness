@@ -170,13 +170,15 @@ class Resp:
 
 
 def patch_urlopen(monkeypatch: pytest.MonkeyPatch, result: object) -> None:
-    def fake(request: urllib.request.Request, timeout: float) -> Resp:
+    def fake(
+        opener: urllib.request.OpenerDirector, request: urllib.request.Request, timeout: float
+    ) -> Resp:
         if isinstance(result, Exception):
             raise result
         assert isinstance(result, bytes)
         return Resp(result)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake)
 
 
 def test_transport_success_and_size_cap(monkeypatch: pytest.MonkeyPatch) -> None:

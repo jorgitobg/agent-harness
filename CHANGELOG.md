@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- The OpenAI-compatible adapter refuses every HTTP redirect (all 3xx) and reports only the status code, so the API key is never forwarded to a redirect target. Endpoints that relied on a redirect must be configured with their final URL.
+- Plain-http `localhost` calls ignore `http_proxy`, which would otherwise receive the key in clear text. An API key that is not a valid header value is no longer echoed in the error.
+
 ## 0.1.0
 
 Changes since v0.0.1 (4 commits on main; see `git log v0.0.1..v0.1.0`).
