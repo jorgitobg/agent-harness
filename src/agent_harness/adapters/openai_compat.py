@@ -68,18 +68,29 @@ class UrllibPost:
         if parsed.scheme != "https" and not (parsed.scheme == "http" and local):
             raise ModelCallError("endpoint must be https (http only for localhost)")
         request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-        opener = urllib.request.build_opener(_RefuseRedirects)
+        handlers: list[urllib.request.BaseHandler] = [_RefuseRedirects()]
+        if parsed.scheme == "http":  # localhost only: a proxy would receive the key in clear
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
+        # Raise outside the handlers: a chained cause would carry the URL, Location or key.
+        failure: ModelCallError | None = None
+        cause: BaseException | None = None
+        data = b""
         try:
             with opener.open(request, timeout=self._timeout_s) as response:
-                data: bytes = response.read(self._max_bytes + 1)
+                data = response.read(self._max_bytes + 1)
         except urllib.error.HTTPError as error:
             failure = ModelCallError(f"http status {error.code}")
             if 300 <= error.code < 400:
                 error.close()
-                raise failure from None  # the cause would carry the URL and Location
-            raise failure from error
+            else:
+                cause = error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
-            raise ModelCallError(f"network error ({type(error).__name__})") from error
+            failure, cause = ModelCallError(f"network error ({type(error).__name__})"), error
+        except ValueError:
+            failure = ModelCallError("invalid request (check base_url and API key)")
+        if failure is not None:
+            raise failure from cause
         if len(data) > self._max_bytes:
             raise ModelCallError("response too large")
         return data
