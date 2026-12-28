@@ -89,7 +89,7 @@ Model mistakes never raise: they come back as structured results the model can r
 
 ### Against a real model (OpenAI-compatible endpoint)
 
-`OpenAICompatModel` implements the model port for any chat-completions endpoint with tool calling (hosted services, OpenRouter, llama.cpp, Ollama). Standard library only; https is required except for `localhost`.
+`OpenAICompatModel` implements the model port for any chat-completions endpoint with tool calling (hosted services, OpenRouter, llama.cpp, Ollama). Standard library only; https is required except for `localhost`. HTTP redirects are never followed: any 3xx fails the call with only the status code, so the API key is not forwarded to another address. Configure the final endpoint URL.
 
 ```bash
 AGENT_HARNESS_API_KEY=... python -m agent_harness.live \

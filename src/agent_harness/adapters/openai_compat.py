@@ -14,7 +14,8 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from http.client import HTTPMessage
+from typing import IO, Any, Protocol, cast
 from urllib.parse import urlparse
 
 from agent_harness.domain.loop import Message, ModelTurn, Role, Usage
@@ -31,8 +32,31 @@ class HttpPost(Protocol):
     def post(self, url: str, headers: Mapping[str, str], body: bytes) -> bytes: ...
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow nothing: urllib would copy the Authorization header to the redirect target.
+
+    Declining here, before ``Location`` is even parsed, leaves every 3xx to urllib's default
+    error handler, which raises ``HTTPError``.
+    """
+
+    def http_error_302(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+    ) -> None:
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
 class UrllibPost:
-    """POST with a timeout and a response-size cap. https required unless the host is local."""
+    """POST with a timeout and a response-size cap. https required unless the host is local.
+
+    Redirects are never followed.
+    """
 
     def __init__(self, timeout_s: float = 60.0, max_bytes: int = MAX_RESPONSE_BYTES) -> None:
         self._timeout_s = timeout_s
@@ -44,11 +68,16 @@ class UrllibPost:
         if parsed.scheme != "https" and not (parsed.scheme == "http" and local):
             raise ModelCallError("endpoint must be https (http only for localhost)")
         request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+        opener = urllib.request.build_opener(_RefuseRedirects)
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+            with opener.open(request, timeout=self._timeout_s) as response:
                 data: bytes = response.read(self._max_bytes + 1)
         except urllib.error.HTTPError as error:
-            raise ModelCallError(f"http status {error.code}") from error
+            failure = ModelCallError(f"http status {error.code}")
+            if 300 <= error.code < 400:
+                error.close()
+                raise failure from None  # the cause would carry the URL and Location
+            raise failure from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise ModelCallError(f"network error ({type(error).__name__})") from error
         if len(data) > self._max_bytes:
