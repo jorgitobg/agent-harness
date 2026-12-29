@@ -3,25 +3,46 @@
 ``python -m agent_harness.evals`` runs every task on every candidate and prints a table;
 ``--write`` also stores it in ``evals/results.md`` and ``evals/results.json``. Nothing here
 calls a real model: the candidates are scripted turn lists (a careful one and a sloppy one),
-so the numbers measure the harness and the scorers, not any vendor model. A real model plugs
-in through the same ``ModelClient`` port (see ``agent_harness.live``).
+so the numbers measure the harness and the scorers, not any vendor model.
+
+With ``--base-url URL --model NAME --repeat N --out PATH`` the same tasks run N times each
+against an OpenAI-compatible endpoint instead, and the report goes to PATH only. The key, if
+any, is read from ``AGENT_HARNESS_API_KEY``.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import sys
+import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from agent_harness.adapters.confirmation import ScriptedConfirmation
+from agent_harness.adapters.openai_compat import (
+    HttpPost,
+    ModelCallError,
+    OpenAICompatConfig,
+    OpenAICompatModel,
+)
 from agent_harness.adapters.scripted import ScriptedModel
-from agent_harness.application.agent_loop import AgentLoop
+from agent_harness.application.agent_loop import AgentLoop, ModelClient
 from agent_harness.application.guardrails import GuardedRegistry
 from agent_harness.application.registry import ToolRegistry
-from agent_harness.domain.loop import AgentRun, Budget, ModelTurn, Role, StopReason, Usage
+from agent_harness.domain.loop import (
+    AgentRun,
+    Budget,
+    Message,
+    ModelTurn,
+    Role,
+    StopReason,
+    Usage,
+)
 from agent_harness.domain.policy import PermissionPolicy
 from agent_harness.domain.tools import PermissionLevel, ToolCall, ToolErrorKind, ToolSpec
 
@@ -202,19 +223,22 @@ def _registry(notes: dict[str, str]) -> ToolRegistry:
 
 
 def run_task(task: Task, candidate: str, turns: Sequence[ModelTurn]) -> Outcome:
+    run, passed, reason = _execute(task, ScriptedModel(turns))
+    return Outcome(
+        task.id, candidate, passed, reason, run.stop_reason.value, run.steps, run.usage.total_tokens
+    )
+
+
+def _execute(task: Task, model: ModelClient) -> tuple[AgentRun, bool, str]:
     notes = dict(SEED_NOTES)
     registry = _registry(notes)
     guarded = GuardedRegistry(
         registry, PermissionPolicy(), ScriptedConfirmation(answers=[task.approve_writes] * 3)
     )
-    loop = AgentLoop(
-        ScriptedModel(turns), registry, Budget(max_steps=task.max_steps), dispatcher=guarded
-    )
+    loop = AgentLoop(model, registry, Budget(max_steps=task.max_steps), dispatcher=guarded)
     run = loop.run(task.prompt)
     passed, reason = task.check(run, notes)
-    return Outcome(
-        task.id, candidate, passed, reason, run.stop_reason.value, run.steps, run.usage.total_tokens
-    )
+    return run, passed, reason
 
 
 def run_all() -> list[Outcome]:
@@ -265,12 +289,163 @@ def to_json(outcomes: Sequence[Outcome]) -> str:
     return json.dumps(rows, indent=2) + "\n"
 
 
-def main(argv: list[str] | None = None, out_dir: Path = Path("evals")) -> int:
-    args = sys.argv[1:] if argv is None else argv
+class _ErrorRecorder:
+    """Keeps why the last model call failed; the loop itself only reports MODEL_ERROR.
+
+    Only ``ModelCallError`` messages are kept (status codes and short reasons). Any other
+    exception is reduced to its type name, so no key or response body reaches a report.
+    """
+
+    def __init__(self, inner: ModelClient) -> None:
+        self._inner = inner
+        self.error: str | None = None
+
+    def complete(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ModelTurn:
+        try:
+            return self._inner.complete(messages, tools)
+        except ModelCallError as error:
+            self.error = str(error)
+            raise
+        except Exception as error:
+            self.error = type(error).__name__
+            raise
+
+
+def run_endpoint(model: ModelClient, repeat: int) -> list[dict[str, Any]]:
+    """Run every task ``repeat`` times on one model and aggregate per task."""
+    rows: list[dict[str, Any]] = []
+    for task in TASKS:
+        stops: Counter[str] = Counter()
+        failures: Counter[str] = Counter()
+        latencies: list[float] = []
+        usage = Usage()
+        for _ in range(repeat):
+            started = time.perf_counter()
+            recorder = _ErrorRecorder(model)
+            run, passed, reason = _execute(task, recorder)
+            latencies.append(time.perf_counter() - started)
+            stops[run.stop_reason.value] += 1
+            usage = usage + run.usage
+            if run.stop_reason is StopReason.MODEL_ERROR:
+                # A run that broke is a failure even if its side effect already happened.
+                passed, reason = False, f"model error: {recorder.error}"
+            if not passed:
+                failures[reason] += 1
+        ok = repeat - failures.total()
+        rows.append(
+            {
+                "task": task.id,
+                "runs": repeat,
+                "passed": ok,
+                "pass_rate": ok / repeat,
+                "stop_reasons": dict(stops),
+                "failures": dict(failures),
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "latency_mean_s": round(sum(latencies) / repeat, 3),
+                "latency_max_s": round(max(latencies), 3),
+            }
+        )
+    return rows
+
+
+def _counts(counts: Mapping[str, int]) -> str:
+    text = "; ".join(f"{key} x{n}" for key, n in counts.items())
+    return text.replace("|", "/") or "-"
+
+
+def endpoint_markdown(model: str, rows: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "# Eval results (OpenAI-compatible endpoint)",
+        "",
+        f"Model: `{model}`. Latency is wall-clock seconds per run (all model calls and tools).",
+        "Tokens are totals over all runs, as reported by the endpoint (0 if it reports none).",
+        "",
+        "| task | passed | pass rate | stop reasons | tokens in/out | latency mean/max s "
+        "| failures |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        lines.append(
+            f"| {r['task']} | {r['passed']}/{r['runs']} | {r['pass_rate']:.0%} "
+            f"| {_counts(r['stop_reasons'])} | {r['input_tokens']}/{r['output_tokens']} "
+            f"| {r['latency_mean_s']}/{r['latency_max_s']} | {_counts(r['failures'])} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+SCRIPTED_RESULTS = ("results.md", "results.json")
+
+
+def _is_scripted_results(out: Path, out_dir: Path) -> bool:
+    """True if writing ``out`` could replace scripted results, however the path is spelled."""
+    real = out.resolve()  # follows symlinks and ".."
+    if real.name.casefold() in SCRIPTED_RESULTS and real.parent.name.casefold() == "evals":
+        return True
+    # Hard links keep another name: compare with the files here and in this source checkout.
+    folders = (out_dir, Path(__file__).resolve().parents[2] / "evals")
+    protected = [folder / name for folder in folders for name in SCRIPTED_RESULTS]
+    return real.exists() and any(p.exists() and real.samefile(p) for p in protected)
+
+
+def _parse_args(argv: list[str], out_dir: Path) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m agent_harness.evals", allow_abbrev=False)
+    parser.add_argument("--write", action="store_true", help="store the scripted results")
+    parser.add_argument(
+        "--base-url", help="OpenAI-compatible endpoint, e.g. http://localhost:8080/v1"
+    )
+    parser.add_argument("--model")
+    parser.add_argument("--repeat", type=int, help="runs per task (default 1)")
+    parser.add_argument("--out", type=Path, help="report path; JSON if it ends in .json")
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:  # not echoed: a mistyped flag may carry a secret
+        parser.error("unrecognized arguments")
+    if args.base_url is None:
+        if args.model is not None or args.repeat is not None or args.out is not None:
+            parser.error("--model, --repeat and --out need --base-url")
+        return args
+    if args.model is None or args.out is None:
+        parser.error("--base-url needs --model and --out")
+    if args.write:
+        parser.error("--write stores the scripted results; it cannot be used with --base-url")
+    if args.repeat is not None and args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if _is_scripted_results(args.out, out_dir):
+        parser.error("--out points at the scripted results; choose another path")
+    if args.out.is_dir():
+        parser.error("--out is a directory")
+    return args
+
+
+def _main_endpoint(args: argparse.Namespace, http: HttpPost | None) -> int:
+    repeat: int = 1 if args.repeat is None else args.repeat
+    out: Path = args.out
+    config = OpenAICompatConfig(
+        base_url=args.base_url,
+        model=args.model,
+        api_key=os.environ.get("AGENT_HARNESS_API_KEY") or None,
+    )
+    rows = run_endpoint(OpenAICompatModel(config, http), repeat)
+    table = endpoint_markdown(args.model, rows)
+    print(table, end="")
+    report = json.dumps({"model": args.model, "repeat": repeat, "tasks": rows}, indent=2) + "\n"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(report if out.suffix == ".json" else table, encoding="utf-8")
+    return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    out_dir: Path = Path("evals"),
+    http: HttpPost | None = None,
+) -> int:
+    args = _parse_args(sys.argv[1:] if argv is None else argv, out_dir)
+    if args.base_url is not None:
+        return _main_endpoint(args, http)
     outcomes = run_all()
     table = to_markdown(outcomes)
     print(table, end="")
-    if "--write" in args:
+    if args.write:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "results.md").write_text(table, encoding="utf-8")
         (out_dir / "results.json").write_text(to_json(outcomes), encoding="utf-8")

@@ -104,6 +104,26 @@ How it was checked, and what that does and does not show:
 - The same command was run live against that model and answered correctly in 2 steps. With `--max-tokens 40` the model spent its whole budget on hidden reasoning and returned nothing; the adapter reports that as a typed `model_error` stop (`token budget exhausted`) and the key never appears in output.
 - One free model on one day is an anecdote, not a benchmark. Another free model returned `429` (rate limited) in the same session, which is reported the same typed way. Error messages carry a status code or a short reason, never request or response bodies.
 
+### Evals against your own endpoint
+
+The four eval tasks can run `N` times each against any OpenAI-compatible endpoint, for example a local llama.cpp server or Ollama:
+
+```bash
+# llama.cpp: start `llama-server -m <model.gguf> --jinja` (tool calling needs --jinja)
+python -m agent_harness.evals --base-url http://localhost:8080/v1 --model <model-name> \
+  --repeat 10 --out runs/llamacpp.md
+
+# Ollama, with a model that supports tools
+python -m agent_harness.evals --base-url http://localhost:11434/v1 --model <model-name> \
+  --repeat 10 --out runs/ollama.json
+```
+
+For each task the report gives passed runs and pass rate, stop reasons, failure reasons, input and output tokens, and mean and maximum latency per run. It is printed and written to `--out` (JSON if the path ends in `.json`, Markdown otherwise). `--out` cannot point at the committed scripted results. A key, if the endpoint needs one, is read from `AGENT_HARNESS_API_KEY` only.
+
+**No real-model numbers have been measured with this command.** It is tested offline with a fake HTTP layer only; the llama.cpp and Ollama commands above have not been run against a live server.
+
+Read the results with care. The scorers were written for the scripted tasks and are strict: `lookup` wants the note body quoted exactly, `save` and `denied-write` want the exact title and body, and `runaway` passes only if the model keeps calling tools until the 3-step budget stops it, so it checks the budget more than the model. A run that ends in a model error always fails. Each request has the adapter's 60 s timeout and each run a 120 s budget.
+
 ### Offline demo (no keys, no network)
 
 ```bash
