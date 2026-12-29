@@ -190,7 +190,8 @@ def test_refuses_the_committed_results_from_another_directory(
         assert "scripted results" in _refused(_argv(link), capsys)
         assert committed.read_bytes() == before
     finally:
-        committed.write_bytes(before)  # a regression must not leave the repo dirty
+        if committed.read_bytes() != before:  # a regression must not leave the repo dirty
+            committed.write_bytes(before)
 
 
 @pytest.mark.parametrize(
@@ -235,3 +236,75 @@ def test_no_flags_prints_the_scripted_table_and_writes_nothing(
     assert evals.main([], out_dir=tmp_path, http=NoCalls()) == 0
     assert capsys.readouterr().out == evals.to_markdown(evals.run_all())
     assert not list(tmp_path.iterdir())
+
+
+class SaveEndpoint(FakeEndpoint):
+    """``save`` writes the right note, then misbehaves."""
+
+    def __init__(self, mode: str) -> None:
+        super().__init__()
+        self.mode = mode
+
+    def post(self, url: str, headers: Mapping[str, str], body: bytes) -> bytes:
+        messages = json.loads(body)["messages"]
+        writes_again = self.mode == "loop" or messages[-1]["role"] != "tool"
+        if messages[0]["content"].startswith("Save") and writes_again:
+            calls = [("write_note", PLAN)]
+            if self.mode == "extra-note":
+                calls.append(("write_note", {"title": "todo", "body": "overwritten"}))
+            return _reply_many(calls)
+        return super().post(url, headers, body)
+
+
+def _reply_many(calls: list[tuple[str, dict[str, str]]]) -> bytes:
+    tool_calls = [
+        {"id": f"s{i}", "function": {"name": name, "arguments": json.dumps(args)}}
+        for i, (name, args) in enumerate(calls)
+    ]
+    message = {"content": "", "tool_calls": tool_calls}
+    return json.dumps({"choices": [{"message": message}]}).encode()
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        ("loop", "run ended by max_steps, not a final answer"),
+        ("extra-note", "other notes were changed"),
+    ],
+)
+def test_save_needs_a_final_answer_and_no_other_changes(
+    mode: str, reason: str, tmp_path: Path
+) -> None:
+    out = tmp_path / "run.json"
+    assert evals.main(_argv(out), http=SaveEndpoint(mode)) == 0
+    save = _rows(out)["save"]
+    assert (save["passed"], save["failures"]) == (0, {reason: 1})
+
+
+def test_report_does_not_claim_tokens_of_rejected_responses(tmp_path: Path) -> None:
+    out = tmp_path / "run.md"
+    assert evals.main(_argv(out), http=FakeEndpoint()) == 0
+    assert "Tokens of rejected responses are not counted" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("how", ["parent-is-file", "read-only-dir", "read-only-file"])
+def test_unwritable_out_stops_before_any_call(
+    how: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "folder"
+    if how == "parent-is-file":
+        folder.write_text("x", encoding="utf-8")
+        out = folder / "sub" / "run.json"
+    else:
+        folder.mkdir()
+        out = folder / "run.json"
+        if how == "read-only-file":
+            out.write_text("old", encoding="utf-8")
+            out.chmod(0o400)
+        else:
+            folder.chmod(0o500)
+    try:
+        assert "cannot write --out" in _refused(_argv(out), capsys)
+    finally:
+        if folder.is_dir():
+            folder.chmod(0o700)

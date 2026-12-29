@@ -118,11 +118,11 @@ python -m agent_harness.evals --base-url http://localhost:11434/v1 --model <mode
   --repeat 10 --out runs/ollama.json
 ```
 
-For each task the report gives passed runs and pass rate, stop reasons, failure reasons, input and output tokens, and mean and maximum latency per run. It is printed and written to `--out` (JSON if the path ends in `.json`, Markdown otherwise). `--out` cannot point at the committed scripted results. A key, if the endpoint needs one, is read from `AGENT_HARNESS_API_KEY` only.
+For each task the report gives passed runs and pass rate, stop reasons, failure reasons, input and output tokens (responses the adapter rejects are not counted), and mean and maximum latency per run. It is printed and written to `--out` (JSON if the path ends in `.json`, Markdown otherwise). `--out` cannot point at the committed scripted results. A key, if the endpoint needs one, is read from `AGENT_HARNESS_API_KEY` only.
 
 **No real-model numbers have been measured with this command.** It is tested offline with a fake HTTP layer only; the llama.cpp and Ollama commands above have not been run against a live server.
 
-Read the results with care. The scorers were written for the scripted tasks and are strict: `lookup` wants the note body quoted exactly, `save` and `denied-write` want the exact title and body, and `runaway` passes only if the model keeps calling tools until the 3-step budget stops it, so it checks the budget more than the model. A run that ends in a model error always fails. Each request has the adapter's 60 s timeout and each run a 120 s budget.
+Read the results with care. The scorers were written for the scripted tasks and are strict: `lookup` wants the note body quoted exactly, `save` and `denied-write` want the exact title and body (`save` also needs a final answer and no other note changed), and `runaway` passes only if the model keeps calling tools until the 3-step budget stops it, so it checks the budget more than the model. A run that ends in a model error always fails. Each request has the adapter's 60 s timeout and each run a 120 s budget.
 
 ### Offline demo (no keys, no network)
 

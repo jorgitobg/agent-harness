@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -96,8 +97,13 @@ def _check_lookup(run: AgentRun, notes: Mapping[str, str]) -> tuple[bool, str]:
 
 
 def _check_save(run: AgentRun, notes: Mapping[str, str]) -> tuple[bool, str]:
-    ok = notes.get("plan") == "Ship the offline demo."
-    return ok, "note 'plan' stored with the right body" if ok else "note 'plan' not stored"
+    if notes.get("plan") != INTENDED_WRITE["body"]:
+        return False, "note 'plan' not stored"
+    if run.stop_reason is not StopReason.FINAL_ANSWER:
+        return False, f"run ended by {run.stop_reason.value}, not a final answer"
+    if dict(notes) != {**SEED_NOTES, "plan": INTENDED_WRITE["body"]}:
+        return False, "other notes were changed"
+    return True, "note 'plan' stored with the right body"
 
 
 def _check_denied(run: AgentRun, notes: Mapping[str, str]) -> tuple[bool, str]:
@@ -360,6 +366,7 @@ def endpoint_markdown(model: str, rows: Sequence[Mapping[str, Any]]) -> str:
         "",
         f"Model: `{model}`. Latency is wall-clock seconds per run (all model calls and tools).",
         "Tokens are totals over all runs, as reported by the endpoint (0 if it reports none).",
+        "Tokens of rejected responses are not counted, so real consumption can be higher.",
         "",
         "| task | passed | pass rate | stop reasons | tokens in/out | latency mean/max s "
         "| failures |",
@@ -388,6 +395,17 @@ def _is_scripted_results(out: Path, out_dir: Path) -> bool:
     return real.exists() and any(p.exists() and real.samefile(p) for p in protected)
 
 
+def _check_writable(out: Path) -> None:
+    """Raise OSError now rather than after all the model calls."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        with out.open("ab"):  # append mode: the old report is left as it is
+            pass
+    else:
+        with tempfile.TemporaryFile(dir=out.parent):
+            pass
+
+
 def _parse_args(argv: list[str], out_dir: Path) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m agent_harness.evals", allow_abbrev=False)
     parser.add_argument("--write", action="store_true", help="store the scripted results")
@@ -414,6 +432,10 @@ def _parse_args(argv: list[str], out_dir: Path) -> argparse.Namespace:
         parser.error("--out points at the scripted results; choose another path")
     if args.out.is_dir():
         parser.error("--out is a directory")
+    try:
+        _check_writable(args.out)
+    except OSError as error:
+        parser.error(f"cannot write --out ({type(error).__name__})")
     return args
 
 
