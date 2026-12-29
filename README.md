@@ -56,7 +56,7 @@ Dependencies point inward only. The domain has no I/O; adapters translate to pro
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
+pip install -e '.[dev,mcp]'   # drop mcp to skip the MCP adapter and its tests
 pytest
 ```
 
@@ -103,6 +103,26 @@ How it was checked, and what that does and does not show:
 - The test suite never touches the network. The contract tests replay a **conversation recorded from a real run** (a free-tier model on OpenRouter, 2026-11-05: the model asked for `search_notes`, the harness returned the result, the model answered). The tests assert that the requests the adapter builds are identical to the ones the real service accepted. The fixture holds no headers or credentials.
 - The same command was run live against that model and answered correctly in 2 steps. With `--max-tokens 40` the model spent its whole budget on hidden reasoning and returned nothing; the adapter reports that as a typed `model_error` stop (`token budget exhausted`) and the key never appears in output.
 - One free model on one day is an anecdote, not a benchmark. Another free model returned `429` (rate limited) in the same session, which is reported the same typed way. Error messages carry a status code or a short reason, never request or response bodies.
+
+### MCP tools (optional)
+
+`pip install 'agent-harness[mcp]'` (from a checkout: `pip install -e '.[mcp]'`) adds a stdio client that registers a server's tools. The core still depends only on `jsonschema`.
+
+```python
+with McpStdioClient("my-server", ["--flag"], env={"SERVER_TOKEN": token}) as mcp:
+    registry = ToolRegistry()
+    mcp.register_tools(registry, levels={"search": PermissionLevel.READ}, prefix="docs_")
+    guarded = GuardedRegistry(registry, PermissionPolicy(), CliConfirmation())
+    AgentLoop(model, registry, dispatcher=guarded).run("...")
+```
+
+`python -m agent_harness.mcp_demo` runs this offline against a small bundled server.
+
+The server is treated as untrusted. Tools you do not list are `WRITE` (ask), whatever the server's annotations say. Its environment is the SDK's short default list (`HOME`, `PATH`, ...) plus your `env`, so secrets are not inherited. A name collision, unusable name, or a `$ref` that is not a plain local pointer to a schema (or that loops without descending) registers nothing. Server errors, timeouts and schemas that break validation come back as failed `ToolResult`s.
+
+Known limits: processes the server itself spawns can survive `close`, and neither schema text nor tool count is capped.
+
+Limits: tools only (no resources, prompts or HTTP); non-text content is replaced by a placeholder. Output is truncated (20,000 characters by default) after the SDK has read the whole message, so this bounds the transcript, not memory. The environment filter is not a sandbox: the server runs with your user's file and network access. Server stderr goes to yours unfiltered. Schema regexes are not checked for pathological backtracking. No automatic restart, and the tool list is read once.
 
 ### Offline demo (no keys, no network)
 
