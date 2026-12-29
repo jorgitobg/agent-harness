@@ -50,6 +50,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run = loop.run(args.prompt)
     print(f"stop_reason={run.stop_reason.value} steps={run.steps} tokens={run.usage.total_tokens}")
+    if run.error:
+        print(f"error={run.error}")
     if run.final_answer:
         print(run.final_answer)
     return 0 if run.final_answer is not None else 1

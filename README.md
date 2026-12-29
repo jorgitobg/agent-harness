@@ -1,7 +1,7 @@
 # agent-harness
 
 A readable agent harness built from scratch in Python: typed tools, guardrails, a budgeted
-agent loop, context compaction, memory, sub-agents, hooks, a model router, tracing and evals.
+agent loop, context compaction, sub-agents, hooks, a model router, tracing and evals.
 
 [![CI](https://github.com/jorgitobg/agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/jorgitobg/agent-harness/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)

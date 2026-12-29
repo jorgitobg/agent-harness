@@ -10,7 +10,8 @@ Budget checks, in order, at the top of each iteration: steps, then timeout.
 After each model call: timeout, total tokens, cost. A breached budget wins over a
 final answer produced by the same turn, so a run never exceeds its limits silently.
 
-A model that raises is a typed ``MODEL_ERROR`` stop, not a crash.
+A model or summariser that raises is a typed ``MODEL_ERROR`` stop, not a crash; the
+transcript and usage so far are kept and ``AgentRun.error`` says why.
 The timeout is cooperative: it cannot interrupt a model call that is already blocking.
 Adapters should set their own request timeouts as well.
 """
@@ -22,7 +23,16 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from agent_harness.application.registry import ToolRegistry
-from agent_harness.domain.loop import AgentRun, Budget, Message, ModelTurn, Role, StopReason, Usage
+from agent_harness.domain.loop import (
+    AgentRun,
+    Budget,
+    Message,
+    ModelTurn,
+    Role,
+    StopReason,
+    Usage,
+    describe_error,
+)
 from agent_harness.domain.tools import ToolCall, ToolResult, ToolSpec
 
 if TYPE_CHECKING:
@@ -75,13 +85,16 @@ class AgentLoop:
         def elapsed() -> float:
             return self._clock() - started
 
-        def stop(reason: StopReason, final: str | None = None) -> AgentRun:
+        def stop(
+            reason: StopReason, final: str | None = None, error: str | None = None
+        ) -> AgentRun:
             return AgentRun(
                 stop_reason=reason,
                 steps=steps,
                 usage=usage,
                 transcript=tuple(transcript),
                 final_answer=final,
+                error=error,
             )
 
         while True:
@@ -91,15 +104,18 @@ class AgentLoop:
                 return stop(StopReason.TIMEOUT)
 
             if self._compactor is not None:
-                compaction = self._compactor.compact(transcript)
+                try:
+                    compaction = self._compactor.compact(transcript)
+                except Exception as exc:  # noqa: BLE001 - same typed stop as a model failure
+                    return stop(StopReason.MODEL_ERROR, error=describe_error(exc))
                 usage = usage + compaction.usage
                 if compaction.compacted:
                     transcript[:] = compaction.messages
 
             try:
                 turn = self._model.complete(tuple(transcript), specs)
-            except Exception:  # noqa: BLE001 - a model failure is a typed stop, not a crash
-                return stop(StopReason.MODEL_ERROR)
+            except Exception as exc:  # noqa: BLE001 - a model failure is a typed stop, not a crash
+                return stop(StopReason.MODEL_ERROR, error=describe_error(exc))
 
             steps += 1
             usage = usage + turn.usage
