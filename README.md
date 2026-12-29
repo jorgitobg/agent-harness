@@ -118,7 +118,9 @@ with McpStdioClient("my-server", ["--flag"], env={"SERVER_TOKEN": token}) as mcp
 
 `python -m agent_harness.mcp_demo` runs this offline against a small bundled server.
 
-The server is treated as untrusted. Tools you do not list are `WRITE` (ask), whatever the server's annotations say. Its environment is the SDK's short default list (`HOME`, `PATH`, ...) plus your `env`, so secrets are not inherited. A name collision, unusable name or non-local `$ref` registers nothing. Server errors and timeouts come back as failed `ToolResult`s.
+The server is treated as untrusted. Tools you do not list are `WRITE` (ask), whatever the server's annotations say. Its environment is the SDK's short default list (`HOME`, `PATH`, ...) plus your `env`, so secrets are not inherited. A name collision, unusable name, or a `$ref` that is not a plain local pointer to a schema (or that loops without descending) registers nothing. Server errors, timeouts and schemas that break validation come back as failed `ToolResult`s.
+
+Known limits: processes the server itself spawns can survive `close`, and neither schema text nor tool count is capped.
 
 Limits: tools only (no resources, prompts or HTTP); non-text content is replaced by a placeholder. Output is truncated (20,000 characters by default) after the SDK has read the whole message, so this bounds the transcript, not memory. The environment filter is not a sandbox: the server runs with your user's file and network access. Server stderr goes to yours unfiltered. Schema regexes are not checked for pathological backtracking. No automatic restart, and the tool list is read once.
 

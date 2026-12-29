@@ -68,6 +68,28 @@ class ToolRegistry:
             ArgumentIssue(path=_json_path(e.absolute_path), message=e.message) for e in errors
         )
 
+    def reject(self, call: ToolCall) -> ToolResult | None:
+        """The failed result for a registered tool's call that must not run, else ``None``.
+
+        A schema can make validation itself raise, so that fails the call too.
+        """
+        try:
+            issues = self.validate(call.name, call.arguments)
+        except Exception as exc:  # noqa: BLE001 - fail closed, surfaced to the model as data
+            return ToolResult.failure(
+                call,
+                ToolErrorKind.EXECUTION_FAILED,
+                f"could not validate arguments of {call.name!r}: {type(exc).__name__}",
+            )
+        if not issues:
+            return None
+        return ToolResult.failure(
+            call,
+            ToolErrorKind.INVALID_ARGUMENTS,
+            f"arguments do not match the schema of {call.name!r}",
+            issues,
+        )
+
     def dispatch(self, call: ToolCall) -> ToolResult:
         """Validate and run one call. Never raises for model mistakes."""
         tool = self._tools.get(call.name)
@@ -77,14 +99,9 @@ class ToolRegistry:
                 ToolErrorKind.UNKNOWN_TOOL,
                 f"unknown tool {call.name!r}; available: {', '.join(self._tools) or 'none'}",
             )
-        issues = self.validate(call.name, call.arguments)
-        if issues:
-            return ToolResult.failure(
-                call,
-                ToolErrorKind.INVALID_ARGUMENTS,
-                f"arguments do not match the schema of {call.name!r}",
-                issues,
-            )
+        rejected = self.reject(call)
+        if rejected:
+            return rejected
         try:
             output = tool.handler(call.arguments)
         except Exception as exc:  # noqa: BLE001 - surfaced to the model as data

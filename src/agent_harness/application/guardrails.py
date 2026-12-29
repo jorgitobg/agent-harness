@@ -41,14 +41,9 @@ class GuardedRegistry:
         if tool is None:
             return self._registry.dispatch(call)
 
-        issues = self._registry.validate(call.name, call.arguments)
-        if issues:
-            return ToolResult.failure(
-                call,
-                ToolErrorKind.INVALID_ARGUMENTS,
-                f"arguments do not match the schema of {call.name!r}",
-                issues,
-            )
+        rejected = self._registry.reject(call)
+        if rejected:
+            return rejected
 
         decision = self._policy.decide(tool.spec)
         if decision is Decision.DENY:
