@@ -9,6 +9,7 @@ authors = [{ name = "jorgitobg" }]
 dependencies = ["jsonschema>=4.22"]
 
 [project.optional-dependencies]
+mcp = ["mcp>=2.4,<3"]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "pyright>=1.1.380", "types-jsonschema"]
 
 [build-system]
