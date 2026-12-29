@@ -24,6 +24,31 @@ class StopReason(StrEnum):
     MODEL_ERROR = "model_error"
 
 
+class ModelError(RuntimeError):
+    """A typed model-call failure whose message is safe to show.
+
+    Raisers promise the message holds no request or response bodies and no credentials.
+    """
+
+
+MAX_ERROR_CHARS = 200
+
+
+def describe_error(error: BaseException) -> str:
+    """Reportable reason for a failed model call.
+
+    Only a ``ModelError`` message is trusted: it is made printable, single-spaced and cut to
+    ``MAX_ERROR_CHARS``. Any other exception may quote a body or a key, so only its type name
+    is returned.
+    """
+    if isinstance(error, ModelError):
+        printable = "".join(c if c.isprintable() else " " for c in str(error))
+        message = " ".join(printable.split())[:MAX_ERROR_CHARS]
+        if message:
+            return message
+    return type(error).__name__
+
+
 class Role(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
@@ -118,3 +143,4 @@ class AgentRun:
     usage: Usage
     transcript: tuple[Message, ...]
     final_answer: str | None = None
+    error: str | None = None  # why, only for MODEL_ERROR; see ``describe_error``

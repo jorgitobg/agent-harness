@@ -17,13 +17,13 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 from urllib.parse import urlparse
 
-from agent_harness.domain.loop import Message, ModelTurn, Role, Usage
+from agent_harness.domain.loop import Message, ModelError, ModelTurn, Role, Usage
 from agent_harness.domain.tools import ToolCall, ToolSpec
 
 MAX_RESPONSE_BYTES = 4_000_000
 
 
-class ModelCallError(RuntimeError):
+class ModelCallError(ModelError):
     """The model call failed. The loop reports it as a MODEL_ERROR stop."""
 
 

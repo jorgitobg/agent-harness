@@ -5,7 +5,7 @@ Status: accepted · Date: 2026-11-01
 ## Problem
 
 Coding and ops agents (Claude Code, Codex, Hermes, OpenClaw...) share the same machinery:
-a tool registry, a model loop with budgets, context management, memory, sub-agents,
+a tool registry, a model loop with budgets, context management, sub-agents,
 hooks and guardrails. Most write-ups describe it from the outside. This repository
 builds that machinery from scratch, small enough to read in one sitting, so every
 design decision is visible and testable.
@@ -38,6 +38,7 @@ As an operator I decide what an agent may do without asking.
 ### US3 — Agent loop with budgets
 - The loop alternates model call → tool calls → model call until the model returns a final answer.
 - Hard budgets: max steps, max total tokens, max cost, wall-clock timeout. Hitting one stops the loop with a typed reason.
+- A model or summariser failure stops with `model_error`, keeping transcript and usage. `AgentRun.error` carries the bounded message of a typed model error, and only the exception type name otherwise.
 
 ### US4 — Context management
 - When the transcript exceeds a token threshold, older turns are compacted into a summary while the system prompt and the latest turns are kept verbatim.
@@ -74,6 +75,7 @@ As an operator I decide what an agent may do without asking.
 
 ## Out of scope (for now)
 
+- Memory across runs: not implemented.
 - A UI beyond a terminal replay viewer.
 - Multi-user serving, auth, persistence beyond local files.
 - Fine-tuning or training.

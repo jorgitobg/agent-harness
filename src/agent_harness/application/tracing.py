@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from agent_harness.application.agent_loop import ModelClient, ToolDispatcher
-from agent_harness.domain.loop import Message, ModelTurn, Usage
+from agent_harness.domain.loop import Message, ModelTurn, Usage, describe_error
 from agent_harness.domain.tools import ToolCall, ToolResult, ToolSpec
 from agent_harness.domain.trace import Span, SpanKind, span_from_dict, span_to_dict
 
@@ -60,7 +60,7 @@ class TracedModel:
                     SpanKind.MODEL,
                     self._name,
                     self._tracer.clock() - start,
-                    error=type(exc).__name__,
+                    error=describe_error(exc),
                 )
             )
             raise
