@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Confirmation: invisible characters (Unicode default-ignorables such as variation selectors, U+3164 and U+034F, and blank fillers such as U+2800) are shown as escapes in the approval preview instead of rendering as nothing.
+
 ## 0.1.0
 
 Changes since v0.0.1 (4 commits on main; see `git log v0.0.1..v0.1.0`).
