@@ -177,3 +177,53 @@ def test_small_json_is_rendered_with_the_existing_sorted_format() -> None:
     args: dict[str, object] = {"z": [None, True, 1.5], "a": {"b": "ñ"}}
     ok, shown = _ask("y", args)
     assert ok and shown == '[write] write_note {"a": {"b": "ñ"}, "z": [null, true, 1.5]}'
+
+
+@pytest.mark.parametrize("char", ["\U000e0100", "\u3164", "\u034f"])
+def test_invisible_characters_are_shown_as_escapes(char: str) -> None:
+    escape = f"\\U{ord(char):08x}" if ord(char) > 0xFFFF else f"\\u{ord(char):04x}"
+    ok, shown = _confirm_with_name(f"write{char}note", {f"k{char}": f"a{char}b"})
+    assert ok is True
+    assert char not in shown[0]
+    assert shown[0].count(escape) == 3
+
+
+# Default_Ignorable_Code_Point (DerivedCoreProperties.txt) plus blank fillers.
+INVISIBLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160),
+    (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+    (0x2060, 0x206F), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x13441, 0x13442),
+    (0x16FE4, 0x16FE4), (0x1BCA0, 0x1BCA3), (0x1D159, 0x1D159), (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+)  # fmt: skip
+
+
+def test_every_default_ignorable_and_blank_filler_is_escaped() -> None:
+    for first, last in INVISIBLE_RANGES:
+        for code in range(first, last + 1):
+            shown = cli_confirmation._inert(chr(code))  # pyright: ignore[reportPrivateUsage]
+            assert shown.startswith("\\") and shown.isascii(), f"U+{code:04X}"
+
+
+def test_accented_cjk_and_neighbouring_characters_are_not_escaped() -> None:
+    text = "áéíóú ñ ç e\u0301 日本語 中文 한국어 ひら カタ ﾊﾝ \u2801"
+    assert cli_confirmation._inert(text) == text  # pyright: ignore[reportPrivateUsage]
+
+
+def test_invisible_escapes_count_toward_the_review_limit() -> None:
+    overhead = len('{"b": ""}')
+    count, pad = divmod(MAX_ARGS_CHARS - overhead, len("\\U000e0100"))
+    value = "\U000e0100" * count + "x" * pad
+    ok, shown = _confirm_with_name("write_note", {"b": value})
+    assert ok is True and shown[0].count("\\U000e0100") == count
+    assert shown[0].endswith('"}')
+    ok, shown = _confirm_with_name("write_note", {"b": value + "x"})
+    assert ok is False and "refused" in shown[0]
+
+
+def test_invisible_escapes_count_toward_the_name_limit() -> None:
+    ok, _ = _confirm_with_name("n" * 58 + "\u3164", {"title": "plan"})
+    assert ok is True
+    ok, shown = _confirm_with_name("n" * 59 + "\u3164", {"title": "plan"})
+    assert ok is False and "refused" in shown[0]

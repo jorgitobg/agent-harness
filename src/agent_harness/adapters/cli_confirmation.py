@@ -6,14 +6,16 @@ Fails closed: only an explicit ``y`` or ``yes`` approves. Anything else (empty l
 The operator approves exactly what is shown: if the tool name or the arguments are too
 long to display in full (``MAX_NAME_CHARS`` / ``MAX_ARGS_CHARS``), the call is refused
 without prompting, so nothing can hide behind a cut-off. Control characters, newlines,
-escape sequences and bidi marks in the name or values are shown as ``\\x..``/``\\u....``
-escapes, never sent raw to the terminal. Raw arguments are not written anywhere else.
+escape sequences, bidi marks and invisible characters (default-ignorables, blank fillers) in
+the name or values are shown as ``\\x..``/``\\u....``/``\\U........`` escapes, never
+sent raw. Raw arguments are not written anywhere else.
 ``read`` and ``write`` are injectable so tests drive it without a terminal.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import cast
 
@@ -23,13 +25,26 @@ MAX_ARGS_CHARS = 200
 MAX_NAME_CHARS = 64
 APPROVE = frozenset({"y", "yes"})
 
+# Printable to Python or not, these render as nothing or as blank space, so they are escaped:
+# Default_Ignorable_Code_Point (DerivedCoreProperties.txt, Unicode 18.0) plus blank fillers.
+_INVISIBLE = re.compile(
+    "["
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff"
+    # Blank fillers outside that property: Braille blank, Egyptian blanks, Khitan filler,
+    # musical null notehead.
+    "\u2800\U00013441\U00013442\U00016fe4\U0001d159"
+    "]"
+)
+
 
 def _inert(text: str) -> str:
-    """Replace every non-printable character (controls, DEL, C1, bidi, separators) by an escape."""
+    """Escape non-printable (controls, C1, bidi, separators) and invisible characters."""
     out: list[str] = []
     for ch in text:
         code = ord(ch)
-        if ch.isprintable():
+        if ch.isprintable() and not _INVISIBLE.match(ch):
             out.append(ch)
         elif code <= 0xFF:
             out.append(f"\\x{code:02x}")
